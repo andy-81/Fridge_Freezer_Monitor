@@ -1,6 +1,6 @@
 # Garage cold storage monitor
 # Board: ESP32-C3 Super Mini (V1601).
-# Display: WeAct Studio 2.13" monochrome e-paper (DEPG0213BN/SSD1680 family).
+# Display: WeAct Studio 2.13" monochrome e-paper (250 x 122; tested with SSD1683 driver).
 # Connect both DS18B20 probes in powered 3-wire mode to GPIO4,
 # with ONE 4.7k ohm resistor between DATA and 3.3V.
 # Power this ESP32 independently of the monitored appliance sockets.
@@ -101,6 +101,7 @@ binary_sensor:
 spi:
   clk_pin: GPIO6
   mosi_pin: GPIO7
+  interface: software
 
 font:
   - file: "gfonts://Roboto@700"
@@ -113,30 +114,68 @@ font:
     id: font_small
     size: 11
 
+# Display refresh tracking is RAM-only: no flash writes for each draw.
+globals:
+  - id: last_display_ms
+    type: uint32_t
+    restore_value: false
+    initial_value: '0'
+  - id: last_display_fridge
+    type: float
+    restore_value: false
+    initial_value: 'NAN'
+  - id: last_display_freezer
+    type: float
+    restore_value: false
+    initial_value: 'NAN'
+  - id: last_display_flags
+    type: uint16_t
+    restore_value: false
+    initial_value: '65535'
+
+# OFF: freezer left, fridge right (default). ON: fridge left, freezer right.
+# The selection is retained across restarts and does not change sensor identities.
+switch:
+  - platform: template
+    name: "Swap Display Sides"
+    id: swap_display_sides
+    icon: "mdi:swap-horizontal"
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+
 display:
-  - platform: waveshare_epaper
+  - platform: epaper_spi
     id: cold_storage_display
-    model: 2.13in-ttgo-dke
+    model: ssd1683
+    dimensions:
+      width: 122
+      height: 250
     cs_pin: GPIO5
     dc_pin: GPIO3
     reset_pin: GPIO1
     busy_pin: GPIO0
     rotation: 270
-    update_interval: 60s
-    full_update_every: 10
+    transform:
+      mirror_x: false
+      mirror_y: true
+    update_interval: never
+    full_update_every: 1
     lambda: |-
+      it.fill(Color::WHITE);
       const int w = it.get_width();
       const int h = it.get_height();
       const int left = w / 4;
       const int right = w * 3 / 4;
+      const int fridge_x = id(swap_display_sides).state ? left : right;
+      const int freezer_x = id(swap_display_sides).state ? right : left;
 
-      it.print(w / 2, 0, id(font_label), TextAlign::TOP_CENTER,
+      it.print(w / 2, 0, id(font_label), Color::BLACK, TextAlign::TOP_CENTER,
                "GARAGE COLD STORAGE");
-      it.line(0, 18, w - 1, 18);
-      it.line(w / 2, 20, w / 2, 90);
+      it.line(0, 18, w - 1, 18, Color::BLACK);
+      it.line(w / 2, 20, w / 2, 90, Color::BLACK);
 
-      it.print(right, 23, id(font_label), TextAlign::TOP_CENTER, "FRIDGE");
-      it.print(left, 23, id(font_label), TextAlign::TOP_CENTER, "FREEZER");
+      it.print(fridge_x, 23, id(font_label), Color::BLACK, TextAlign::TOP_CENTER, "FRIDGE");
+      it.print(freezer_x, 23, id(font_label), Color::BLACK, TextAlign::TOP_CENTER, "FREEZER");
 
       // Display-only thresholds: Home Assistant should apply time delays
       // to its phone alerts to avoid nuisance notifications.
@@ -145,39 +184,83 @@ display:
       const bool f_ok = id(fridge_temp).has_state() && std::isfinite(f);
       const bool z_ok = id(freezer_temp).has_state() && std::isfinite(z);
 
+      const int f_class = !f_ok ? 0 : f > 8.0f ? 4 : f > 5.0f ? 3 : f < 0.0f ? 2 : 1;
+      const int z_class = !z_ok ? 0 : z > -10.0f ? 4 : z > -15.0f ? 3 : 1;
+      const bool api_connected = id(ha_api).is_connected();
+      const bool time_valid = id(ha_time).now().is_valid();
+      const bool swapped = id(swap_display_sides).state;
+      const uint16_t flags = f_class | (z_class << 3) |
+          (api_connected << 6) | (time_valid << 7) | (swapped << 8);
+
       if (f_ok) {
-        it.printf(right, 40, id(font_large), TextAlign::TOP_CENTER, "%.1f°C", f);
+        it.printf(fridge_x, 40, id(font_large), Color::BLACK, TextAlign::TOP_CENTER, "%.1f°C", f);
         const char *status = f > 8.0f ? "CRITICAL" :
                              f > 5.0f ? "TOO WARM" :
                              f < 0.0f ? "TOO COLD" : "NORMAL";
-        it.print(right, 76, id(font_label), TextAlign::TOP_CENTER, status);
+        it.print(fridge_x, 76, id(font_label), Color::BLACK, TextAlign::TOP_CENTER, status);
       } else {
-        it.print(right, 40, id(font_large), TextAlign::TOP_CENTER, "--.-");
-        it.print(right, 76, id(font_label), TextAlign::TOP_CENTER, "PROBE FAULT");
+        it.print(fridge_x, 40, id(font_large), Color::BLACK, TextAlign::TOP_CENTER, "--.-");
+        it.print(fridge_x, 76, id(font_label), Color::BLACK, TextAlign::TOP_CENTER, "PROBE FAULT");
       }
 
       if (z_ok) {
-        it.printf(left, 40, id(font_large), TextAlign::TOP_CENTER, "%.1f°C", z);
+        it.printf(freezer_x, 40, id(font_large), Color::BLACK, TextAlign::TOP_CENTER, "%.1f°C", z);
         const char *status = z > -10.0f ? "CRITICAL" :
                              z > -15.0f ? "TOO WARM" : "NORMAL";
-        it.print(left, 76, id(font_label), TextAlign::TOP_CENTER, status);
+        it.print(freezer_x, 76, id(font_label), Color::BLACK, TextAlign::TOP_CENTER, status);
       } else {
-        it.print(left, 40, id(font_large), TextAlign::TOP_CENTER, "--.-");
-        it.print(left, 76, id(font_label), TextAlign::TOP_CENTER, "PROBE FAULT");
+        it.print(freezer_x, 40, id(font_large), Color::BLACK, TextAlign::TOP_CENTER, "--.-");
+        it.print(freezer_x, 76, id(font_label), Color::BLACK, TextAlign::TOP_CENTER, "PROBE FAULT");
       }
 
-      it.line(0, 94, w - 1, 94);
-      it.print(3, h - 4, id(font_small), TextAlign::BOTTOM_LEFT,
+      it.line(0, 94, w - 1, 94, Color::BLACK);
+      it.print(3, h - 4, id(font_small), Color::BLACK, TextAlign::BOTTOM_LEFT,
                id(ha_api).is_connected() ? "API: connected" : "API: offline");
 
       auto now = id(ha_time).now();
       if (now.is_valid()) {
-        it.printf(w - 3, h - 4, id(font_small), TextAlign::BOTTOM_RIGHT,
+        it.printf(w - 3, h - 4, id(font_small), Color::BLACK, TextAlign::BOTTOM_RIGHT,
                   "Updated %02d:%02d:%02d", now.hour, now.minute, now.second);
       } else {
-        it.print(w - 3, h - 4, id(font_small), TextAlign::BOTTOM_RIGHT,
+        it.print(w - 3, h - 4, id(font_small), Color::BLACK, TextAlign::BOTTOM_RIGHT,
                  "Time not synced");
       }
+      // Record the actual render, including manual refreshes.
+      id(last_display_fridge) = f_ok ? f : NAN;
+      id(last_display_freezer) = z_ok ? z : NAN;
+      id(last_display_flags) = flags;
+      id(last_display_ms) = millis();
+
+# Manual full refresh requested from Home Assistant.
+button:
+  - platform: template
+    name: "Refresh Display"
+    id: refresh_display_button
+    icon: "mdi:refresh"
+    on_press:
+      - script.execute: refresh_display_now
+
+script:
+  - id: refresh_display_now
+    mode: single
+    then:
+      - wait_until:
+          condition:
+            not:
+              epaper_spi.is_updating: cold_storage_display
+          timeout: 30s
+      - if:
+          condition:
+            not:
+              epaper_spi.is_updating: cold_storage_display
+          then:
+            - logger.log: "Manual full display refresh requested"
+            - epaper_spi.full_update_next: cold_storage_display
+            - component.update: cold_storage_display
+          else:
+            - logger.log:
+                level: WARN
+                format: "Manual display refresh skipped: display still busy"
 
 # Single WS2812 RGB breakout: 5V power, common ground, GPIO10 to DI
 # via a 5V AHCT level shifter and series 330-ohm resistor.
@@ -196,6 +279,45 @@ light:
 # Local heartbeat, independent of Home Assistant.
 # Critical temperatures and probe failures override API disconnection.
 interval:
+  # Evaluate locally every second, drawing only when needed. Never wait for HA.
+  - interval: 1s
+    then:
+      - if:
+          condition:
+            and:
+              - not:
+                  epaper_spi.is_updating: cold_storage_display
+              - lambda: |-
+                  const float f = id(fridge_temp).state;
+                  const float z = id(freezer_temp).state;
+                  const bool f_ok = id(fridge_temp).has_state() && std::isfinite(f);
+                  const bool z_ok = id(freezer_temp).has_state() && std::isfinite(z);
+                  const int f_class = !f_ok ? 0 : f > 8.0f ? 4 : f > 5.0f ? 3 : f < 0.0f ? 2 : 1;
+                  const int z_class = !z_ok ? 0 : z > -10.0f ? 4 : z > -15.0f ? 3 : 1;
+                  const bool api_connected = id(ha_api).is_connected();
+                  const bool time_valid = id(ha_time).now().is_valid();
+                  const bool swapped = id(swap_display_sides).state;
+                  const uint16_t flags = f_class | (z_class << 3) |
+                      (api_connected << 6) | (time_valid << 7) | (swapped << 8);
+                  const uint32_t elapsed = millis() - id(last_display_ms);
+                  const bool temp_changed =
+                      (f_ok && std::isfinite(id(last_display_fridge)) &&
+                       std::abs(f - id(last_display_fridge)) >= 0.5f) ||
+                      (z_ok && std::isfinite(id(last_display_freezer)) &&
+                       std::abs(z - id(last_display_freezer)) >= 0.5f);
+                  const bool state_changed = flags != id(last_display_flags);
+                  if (state_changed || elapsed >= 600000 ||
+                      (elapsed >= 60000 && temp_changed)) {
+                    ESP_LOGD("display_refresh", "Refresh: %s",
+                             state_changed ? "status/layout changed" :
+                             elapsed >= 600000 ? "10-minute scheduled redraw" :
+                             "temperature changed by 0.5C");
+                    return true;
+                  }
+                  return false;
+          then:
+            - epaper_spi.full_update_next: cold_storage_display
+            - component.update: cold_storage_display
   - interval: 125ms
     then:
       - lambda: |-
