@@ -2,9 +2,16 @@
 
 This is a project I created to monitor my garage Fridge and Freezer after having a couple of times where the fuse or power went out so I wanted a way to monitor it both from Home Assistant and visually when I went to the garage. Feel free to use or modify.
 
-The monitor can be used anywhere a fridge or freezer needs monitoring. An ESP32-C3 reads two wired DS18B20 probes, updates a 2.13-inch monochrome e-paper display (freezer left, fridge right), and drives a single addressable RGB status LED. Home Assistant can record temperature, warn about faults and monitor independently controlled appliance plugs.
+The monitor can be used anywhere a fridge or freezer needs monitoring. An ESP32-C3 reads two wired DS18B20 probes, updates a 2.13-inch monochrome e-paper display (freezer left by default, with a reversible layout), and drives a single addressable RGB status LED. Home Assistant can record temperature, warn about faults and monitor independently controlled appliance plugs.
 
-**Project status:** The ESP32-C3 firmware configuration was validated and compiled; the real sensor ROM addresses still need to be configured per build. The enclosure has been iterated using physical fit feedback. The four-magnet bracket and header-equipped back are printable designs, not load-rated or fully field-tested. The reusable Home Assistant blueprints are reference examples, not claimed to have been deployed or tested on a live appliance. Test every alarm and recovery path before relying on the system.
+**Project status:** The ESP32-C3 firmware was validated, compiled and installed on the prototype using ESPHome 2026.12.3. Display redraw and both layout-switch positions were confirmed via device logs; temperature-triggered updates remain to be tested with real connected probes. Configure the real sensor ROM addresses for each build. The enclosure has been iterated using physical fit feedback. The four-magnet bracket and header-equipped back are printable designs, not load-rated or fully field-tested. The reusable Home Assistant blueprints are reference examples, not claimed to have been deployed or tested on a live appliance. Test every alarm and recovery path before relying on the system.
+
+## Display controls
+
+- **Swap Display Sides**: switch off (default) for freezer left, fridge right; on for fridge left, freezer right. The choice is stored on the ESP32 and restored after restart.
+- **Refresh Display**: press in Home Assistant to request a full redraw.
+- The display refreshes on a change of at least 0.5 °C from the last drawn reading (at least 60 seconds between temperature-driven redraws), or after 10 minutes without a redraw. Warnings, probe faults/recovery, API connectivity, clock validity and layout changes bypass the temperature cooldown when the screen is idle.
+- Both probes are still sampled every 10 seconds. LED and Home Assistant monitoring remain independent of the screen refresh schedule.
 
 ## Contents
 
