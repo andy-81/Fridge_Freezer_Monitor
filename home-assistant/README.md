@@ -12,6 +12,10 @@ with a non-critical load before enabling on an actual appliance.
 3. Enable Home Assistant Companion notifications and test your actual notification action (e.g. `notify.mobile_app_your_phone`) from Developer Tools. Each blueprint asks for that action name, not a phone identifier from another installation.
 4. Copy the three YAML files in `blueprints/` to `/config/blueprints/automation/fridge_freezer_monitor/`; reload automations or restart HA. In Settings → Automations & scenes → Blueprints, create automation instances from the imported blueprints.
 
+## Local display controls
+
+After flashing the current firmware, the ESPHome device exposes **Swap Display Sides** (a persistent switch) and **Refresh Display** (a button). Add them to a dashboard if desired; no Home Assistant helper or automation is required. These controls affect only the display, not the reported temperature entities or watchdogs. Use the actual entity IDs from your installation.
+
 ## Plug watchdog — one instance per appliance
 
 Create a separate **Dropdown** helper (input_select) for each plug, with exactly the following options (first option normal):
