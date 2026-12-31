@@ -1,0 +1,172 @@
+blueprint:
+  name: Garage cold storage - plug watchdog
+  description: >-
+    One instance per appliance. Monitors plug state, reports unknown/unavailable,
+    and optionally attempts one ON command per incident after a compressor rest
+    interval. Requires the Uptime sensor and a dedicated persistent input_select.
+    No OFF commands are issued. Disable this automation for maintenance.
+  domain: automation
+  input:
+    appliance:
+      name: Appliance name
+      selector:
+        text:
+    plug:
+      name: Appliance smart plug switch
+      selector:
+        entity:
+          filter:
+            - domain: switch
+    uptime:
+      name: Home Assistant Uptime timestamp sensor
+      selector:
+        entity:
+          filter:
+            - domain: sensor
+              device_class: timestamp
+    incident:
+      name: Dedicated incident state helper (see README for options)
+      selector:
+        entity:
+          filter:
+            - domain: input_select
+    notify_service:
+      name: Phone notification action (e.g. notify.mobile_app_your_phone)
+      selector:
+        text:
+    emergency_data:
+      name: Optional platform-specific emergency notification data
+      default: {}
+      selector:
+        object:
+    restore_enabled:
+      name: Automatically restore power (only if appliance and plug support it)
+      default: false
+      selector:
+        boolean:
+    restore_wait:
+      name: Minimum observed OFF interval in minutes before attempting recovery
+      default: 5
+      selector:
+        number:
+          min: 5
+          max: 60
+          unit_of_measurement: min
+    startup_grace:
+      name: Startup grace period (minutes)
+      default: 5
+      selector:
+        number:
+          min: 2
+          max: 30
+          unit_of_measurement: min
+mode: single
+triggers:
+  - trigger: time_pattern
+    minutes: "/1"
+variables:
+  appliance: !input appliance
+  plug: !input plug
+  uptime: !input uptime
+  incident: !input incident
+  notify_service: !input notify_service
+  emergency_data: !input emergency_data
+  restore_enabled: !input restore_enabled
+  restore_wait: !input restore_wait
+  startup_grace: !input startup_grace
+conditions:
+  - condition: template
+    value_template: >-
+      {% set start = as_timestamp(states(uptime), default=none) %}
+      {{ start is not none and as_timestamp(now()) - start >= startup_grace | int * 60 }}
+  - condition: template
+    value_template: "{{ states(incident) in ['normal','off_alerted','attempting','off_failed','offline','offline_attempted'] }}"
+actions:
+  - variables:
+      status: "{{ states(plug) }}"
+      previous: "{{ states(incident) }}"
+      seconds: >-
+        {{ (as_timestamp(now()) - as_timestamp(states[plug].last_changed))
+           if states[plug] is defined and states[plug] is not none else 999999 }}
+  - choose:
+      # Require a full minute with the relay reporting ON before clearing incident.
+      - conditions: "{{ status == 'on' and seconds | float >= 60 and previous != 'normal' }}"
+        sequence:
+          - action: input_select.select_option
+            target:
+              entity_id: !input incident
+            data:
+              option: normal
+          - action: "{{ notify_service }}"
+            data:
+              title: "{{ appliance }} - power reporting recovered"
+              message: >-
+                The plug has reported ON for at least 60 seconds.
+                {{ 'An automatic recovery was attempted.' if previous in ['attempting','off_failed','offline_attempted'] else 'Check appliance temperature if needed.' }}
+                Relay state alone does not prove the appliance is cooling.
+      # Unknown/unavailable is an emergency, even though relay position is unknown.
+      - conditions: "{{ status not in ['on','off'] and seconds | float >= 120 and previous not in ['offline','offline_attempted'] }}"
+        sequence:
+          - action: input_select.select_option
+            target:
+              entity_id: !input incident
+            data:
+              option: "{{ 'offline_attempted' if previous in ['attempting','off_failed','off_alerted'] else 'offline' }}"
+          - action: "{{ notify_service }}"
+            data:
+              title: "URGENT: {{ appliance }} plug unavailable"
+              message: "Cannot verify whether appliance power is on. Check manually."
+              data: "{{ emergency_data }}"
+      # If a restore was requested, a subsequent poll sees OFF -> one failure alert.
+      - conditions: "{{ status == 'off' and previous == 'attempting' }}"
+        sequence:
+          - action: input_select.select_option
+            target:
+              entity_id: !input incident
+            data:
+              option: off_failed
+          - action: "{{ notify_service }}"
+            data:
+              title: "URGENT: {{ appliance }} power recovery failed"
+              message: "Plug reports OFF after the single automatic ON attempt. Check manually."
+              data: "{{ emergency_data }}"
+      # Explicit opt-in; allow the compressor a rest interval before restoring.
+      - conditions: "{{ status == 'off' and previous in ['normal','offline'] and restore_enabled and seconds | float >= restore_wait | int * 60 }}"
+        sequence:
+          # Latch before issuing the command so a reload/reboot cannot repeat it.
+          - action: input_select.select_option
+            target:
+              entity_id: !input incident
+            data:
+              option: attempting
+          - condition: template
+            value_template: "{{ is_state(plug, 'off') }}"
+          - action: switch.turn_on
+            target:
+              entity_id: !input plug
+            continue_on_error: true
+          # A subsequent minute poll verifies state and sends the result.
+      - conditions: "{{ status == 'off' and previous in ['normal','offline'] and not restore_enabled and seconds | float >= 60 }}"
+        sequence:
+          - action: input_select.select_option
+            target:
+              entity_id: !input incident
+            data:
+              option: off_alerted
+          - action: "{{ notify_service }}"
+            data:
+              title: "URGENT: {{ appliance }} power OFF"
+              message: "Plug reports OFF. Auto-restore is disabled; check manually."
+              data: "{{ emergency_data }}"
+      - conditions: "{{ status == 'off' and previous == 'offline_attempted' and seconds | float >= 60 }}"
+        sequence:
+          - action: input_select.select_option
+            target:
+              entity_id: !input incident
+            data:
+              option: off_failed
+          - action: "{{ notify_service }}"
+            data:
+              title: "URGENT: {{ appliance }} plug returned but power OFF"
+              message: "Plug is online again but reports OFF. No further retries this incident."
+              data: "{{ emergency_data }}"

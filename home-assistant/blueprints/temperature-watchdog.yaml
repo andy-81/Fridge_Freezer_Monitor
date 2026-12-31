@@ -1,0 +1,167 @@
+blueprint:
+  name: Garage cold storage - temperature and probe watchdog
+  description: >-
+    One instance per appliance. Poll a temperature entity after startup grace.
+    An unavailable or invalid temperature is an emergency; warm readings must
+    remain above on sampled checks for the configured limit for the chosen duration.
+    A dedicated input_select latches alerts; a dedicated input_datetime tracks warm duration.
+  domain: automation
+  input:
+    appliance:
+      name: Appliance name
+      selector:
+        text:
+    temperature:
+      name: Temperature sensor (Celsius)
+      selector:
+        entity:
+          filter:
+            - domain: sensor
+              device_class: temperature
+    uptime:
+      name: Home Assistant Uptime timestamp sensor
+      selector:
+        entity:
+          filter:
+            - domain: sensor
+              device_class: timestamp
+    incident:
+      name: Dedicated input_select with normal, unavailable, warm
+      selector:
+        entity:
+          filter:
+            - domain: input_select
+    warm_since:
+      name: Dedicated input_datetime (date and time)
+      selector:
+        entity:
+          filter:
+            - domain: input_datetime
+    notify_service:
+      name: Phone notification action (e.g. notify.mobile_app_your_phone)
+      selector:
+        text:
+    emergency_data:
+      name: Optional emergency notification data
+      default: {}
+      selector:
+        object:
+    warm_limit:
+      name: Alert above this temperature (°C)
+      default: 8
+      selector:
+        number:
+          min: -30
+          max: 20
+          step: 0.5
+          unit_of_measurement: "°C"
+    duration_minutes:
+      name: Sampled warm duration in minutes
+      default: 15
+      selector:
+        number:
+          min: 2
+          max: 120
+          unit_of_measurement: min
+    startup_grace:
+      name: Startup grace in minutes
+      default: 5
+      selector:
+        number:
+          min: 2
+          max: 30
+          unit_of_measurement: min
+mode: single
+triggers:
+  - trigger: time_pattern
+    minutes: "/1"
+variables:
+  appliance: !input appliance
+  temperature: !input temperature
+  uptime: !input uptime
+  incident: !input incident
+  warm_since: !input warm_since
+  notify_service: !input notify_service
+  emergency_data: !input emergency_data
+  warm_limit: !input warm_limit
+  duration_minutes: !input duration_minutes
+  startup_grace: !input startup_grace
+conditions:
+  - condition: template
+    value_template: >-
+      {% set start = as_timestamp(states(uptime), default=none) %}
+      {{ start is not none and as_timestamp(now()) - start >= startup_grace | int * 60 }}
+  - condition: template
+    value_template: "{{ states(incident) in ['normal','unavailable','warm'] }}"
+actions:
+  - variables:
+      value: "{{ states(temperature) | float(default=none) }}"
+      previous: "{{ states(incident) }}"
+      changed: >-
+        {{ (as_timestamp(now()) - as_timestamp(states[temperature].last_changed))
+           if states[temperature] is defined and states[temperature] is not none else 999999 }}
+      started: "{{ as_timestamp(states(warm_since), default=0) }}"
+      boot: "{{ as_timestamp(states(uptime), default=0) }}"
+  - choose:
+      - conditions: "{{ value is none or not is_number(value) }}"
+        sequence:
+          - if: "{{ started | float >= boot | float }}"
+            then:
+              - action: input_datetime.set_datetime
+                target:
+                  entity_id: !input warm_since
+                data:
+                  datetime: "2000-01-01 00:00:00"
+          - if: "{{ changed | float >= 120 and previous != 'unavailable' }}"
+            then:
+              - action: input_select.select_option
+                target:
+                  entity_id: !input incident
+                data:
+                  option: unavailable
+              - action: "{{ notify_service }}"
+                data:
+                  title: "URGENT: {{ appliance }} temperature unavailable"
+                  message: "Temperature probe is unavailable or invalid. Check monitor and appliance."
+                  data: "{{ emergency_data }}"
+      - conditions: "{{ value is not none and is_number(value) and value | float > warm_limit | float }}"
+        sequence:
+          - choose:
+              - conditions: "{{ started | float < boot | float }}"
+                sequence:
+                  - action: input_datetime.set_datetime
+                    target:
+                      entity_id: !input warm_since
+                    data:
+                      timestamp: "{{ as_timestamp(now()) | int }}"
+              - conditions: "{{ previous != 'warm' and as_timestamp(now()) - started | float >= duration_minutes | int * 60 }}"
+                sequence:
+                  - action: input_select.select_option
+                    target:
+                      entity_id: !input incident
+                    data:
+                      option: warm
+                  - action: "{{ notify_service }}"
+                    data:
+                      title: "URGENT: {{ appliance }} too warm"
+                      message: "{{ value | round(1) }} °C, above {{ warm_limit }} °C for the configured observation interval. Check manually."
+                      data: "{{ emergency_data }}"
+    default:
+      - if: "{{ started | float >= boot | float }}"
+        then:
+          - action: input_datetime.set_datetime
+            target:
+              entity_id: !input warm_since
+            data:
+              datetime: "2000-01-01 00:00:00"
+      - if: "{{ previous != 'normal' }}"
+        then:
+          - action: input_select.select_option
+            target:
+              entity_id: !input incident
+            data:
+              option: normal
+          - action: "{{ notify_service }}"
+            data:
+              title: "{{ appliance }} temperature reporting recovered"
+              message: "Sensor now reports {{ value | round(1) }} °C, within the configured upper limit. This does not establish food safety."

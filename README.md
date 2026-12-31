@@ -1,2 +1,40 @@
-# Fridge_Freezer_Monitor
-This is a project I created to monitor my garage Fridge and Freezer after having a couple of times where the fuse or power went out so I wanted a way to monitor it both from home assistant and visually when I went to the garage. Feel free to use or modify
+# Fridge Freezer Monitor
+
+This is a project I created to monitor my garage Fridge and Freezer after having a couple of times where the fuse or power went out so I wanted a way to monitor it both from Home Assistant and visually when I went to the garage. Feel free to use or modify.
+
+The monitor can be used anywhere a fridge or freezer needs monitoring. An ESP32-C3 reads two wired DS18B20 probes, updates a 2.13-inch monochrome e-paper display (freezer left, fridge right), and drives a single addressable RGB status LED. Home Assistant can record temperature, warn about faults and monitor independently controlled appliance plugs.
+
+**Project status:** The ESP32-C3 firmware configuration was validated and compiled; the real sensor ROM addresses still need to be configured per build. The enclosure has been iterated using physical fit feedback. The four-magnet bracket and header-equipped back are printable designs, not load-rated or fully field-tested. The reusable Home Assistant blueprints are reference examples, not claimed to have been deployed or tested on a live appliance. Test every alarm and recovery path before relying on the system.
+
+## Contents
+
+- [Parts, wiring and bench test](docs/hardware.md)
+- [Firmware and commissioning](esphome/README.md)
+- [ESPHome YAML](esphome/garage-fridge-freezer.yaml)
+- [3D-printable parts and assembly](3d-print/README.md)
+- [Home Assistant setup and safety checks](home-assistant/README.md)
+- [Power watchdog blueprint](home-assistant/blueprints/power-watchdog.yaml)
+- [Temperature / availability watchdog blueprint](home-assistant/blueprints/temperature-watchdog.yaml)
+- [Generic device-offline watchdog blueprint](home-assistant/blueprints/device-offline-watchdog.yaml)
+
+## Architecture
+
+```mermaid
+flowchart LR
+    F[Freezer DS18B20] --> C[ESP32-C3]
+    R[Fridge DS18B20] --> C
+    C --> D[2.13-inch e-paper]
+    C --> L[RGB heartbeat]
+    C <-->|Wi-Fi / ESPHome API| H[Home Assistant]
+    FP[Freezer smart plug] <-->|State / optional restore| H
+    RP[Fridge smart plug] <-->|State / optional restore| H
+    H --> N[Phone notifications]
+```
+
+Power the monitor from its own USB supply, not from either controlled socket. For a household outage, an independent battery-powered alarm or UPS-backed HA/network is advisable: a monitor that loses power or connectivity cannot guarantee an immediate phone notification. E-paper retains the last image without power; check the live LED and timestamp before trusting the display. The LED is not a safety-rated power indicator.
+
+Neither the printed enclosure nor the automations are safety-certified. Do not modify mains wiring, bypass appliance protections, drill into appliance walls, or use a smart plug that is not rated for the compressor's start-up/inrush current. Check appliance and plug instructions before enabling automatic recovery. If a plug repeatedly trips or overheats, investigate rather than repeatedly re-energising it.
+
+## Reproduction notes
+
+The CAD files are editable in OpenSCAD; the STL files are in millimetres. Build locally first and only then install. Probe thresholds indicate possible problems, not food safety or the condition of food after an outage. No personal Wi-Fi credentials, device IDs, address or phone identifiers are included.

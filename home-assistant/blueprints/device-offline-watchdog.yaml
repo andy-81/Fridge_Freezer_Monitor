@@ -1,0 +1,96 @@
+blueprint:
+  name: Device availability watchdog with startup grace
+  description: >-
+    One instance for any entity that normally has a known state (including
+    Zigbee/Z-Wave devices). Alerts once if unknown/unavailable, with optional
+    recovery message. Uses HA uptime to suppress restart floods, then rechecks
+    devices still unavailable. Dedicated input_boolean stores alert latch.
+  domain: automation
+  input:
+    monitored:
+      name: Monitored entity
+      selector:
+        entity:
+    uptime:
+      name: Home Assistant Uptime timestamp sensor
+      selector:
+        entity:
+          filter:
+            - domain: sensor
+              device_class: timestamp
+    latch:
+      name: Dedicated input_boolean incident latch
+      selector:
+        entity:
+          filter:
+            - domain: input_boolean
+    notify_service:
+      name: Phone notification action (e.g. notify.mobile_app_your_phone)
+      selector:
+        text:
+    emergency_data:
+      name: Optional notification data
+      default: {}
+      selector:
+        object:
+    startup_grace:
+      name: Startup grace (minutes)
+      default: 5
+      selector:
+        number:
+          min: 2
+          max: 30
+          unit_of_measurement: min
+    offline_minutes:
+      name: Unavailable duration (minutes)
+      default: 5
+      selector:
+        number:
+          min: 2
+          max: 60
+          unit_of_measurement: min
+mode: single
+triggers:
+  - trigger: time_pattern
+    minutes: "/1"
+variables:
+  monitored: !input monitored
+  uptime: !input uptime
+  latch: !input latch
+  notify_service: !input notify_service
+  emergency_data: !input emergency_data
+  startup_grace: !input startup_grace
+  offline_minutes: !input offline_minutes
+conditions:
+  - condition: template
+    value_template: >-
+      {% set start = as_timestamp(states(uptime), default=none) %}
+      {{ start is not none and as_timestamp(now()) - start >= startup_grace | int * 60 }}
+  - condition: template
+    value_template: "{{ states(latch) in ['on','off'] }}"
+actions:
+  - variables:
+      status: "{{ states(monitored) }}"
+      age: >-
+        {{ (as_timestamp(now()) - as_timestamp(states[monitored].last_changed))
+           if states[monitored] is defined and states[monitored] is not none else 999999 }}
+  - choose:
+      - conditions: "{{ status in ['unknown','unavailable'] and age | float >= offline_minutes | int * 60 and is_state(latch,'off') }}"
+        sequence:
+          - action: input_boolean.turn_on
+            target:
+              entity_id: !input latch
+          - action: "{{ notify_service }}"
+            data:
+              title: "Device unavailable"
+              message: "{{ monitored }} is {{ status }}. Check the device and network."
+              data: "{{ emergency_data }}"
+      - conditions: "{{ status not in ['unknown','unavailable'] and age | float >= 60 and is_state(latch,'on') }}"
+        sequence:
+          - action: input_boolean.turn_off
+            target:
+              entity_id: !input latch
+          - action: "{{ notify_service }}"
+            data:
+              title: "Device recovered"
+              message: "{{ monitored }} is reporting a known state again."
