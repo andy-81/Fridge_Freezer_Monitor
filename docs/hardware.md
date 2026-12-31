@@ -5,7 +5,7 @@
 | Qty | Item | Notes |
 |---:|---|---|
 | 1 | ESP32-C3 Super Mini | 4 MB flash; board with or without male headers; verify pinout |
-| 1 | WeAct Studio 2.13-inch monochrome (250 × 122) SPI e-paper | The firmware assumes the DEPG0213BN/SSD1680-compatible panel with ESPHome model `2.13in-ttgo-dke`. Revisions differ. |
+| 1 | WeAct Studio 2.13-inch monochrome (250 × 122) SPI e-paper | The tested prototype uses ESPHome's `epaper_spi` component with model `ssd1683`, native 122 × 250 pixels and rotation/mirroring configured in the YAML. Revisions differ. |
 | 2 | DS18B20 waterproof temperature probes | 3-wire, rated for freezer temperatures; verify the specific cable and sensor |
 | 1 | 4.7 kΩ resistor | Shared data pull-up to 3.3 V |
 | 1 | WS2812-compatible 5050 RGB breakout | 5 V power, DI input (board may be labelled WS2811) |
@@ -98,4 +98,4 @@ Use the module's DI rather than DO pin. A 5 V LED may not reliably recognise a 3
 6. Compare both readings with a known thermometer and test temperature changes and disconnected probes.
 7. Only after a successful bench test fit the enclosure and route cables.
 
-References: [ESPHome One Wire](https://esphome.io/components/one_wire/gpio/), [Dallas temperature](https://esphome.io/components/sensor/dallas_temp/), [Waveshare e-paper](https://esphome.io/components/display/waveshare_epaper/), [RMT LED strip](https://esphome.io/components/light/esp32_rmt_led_strip/).
+References: [ESPHome One Wire](https://esphome.io/components/one_wire/gpio/), [Dallas temperature](https://esphome.io/components/sensor/dallas_temp/), [SPI e-paper](https://esphome.io/components/display/epaper_spi/), [RMT LED strip](https://esphome.io/components/light/esp32_rmt_led_strip/).
