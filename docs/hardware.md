@@ -84,7 +84,7 @@ Use the module's DI rather than DO pin. A 5 V LED may not reliably recognise a 3
 
 - Prefer an existing manufacturer-approved probe route if one exists; do not drill a fridge/freezer wall.
 - A short FFC section can cross the gasket without a thick round cable. Use matching pitch breakout connectors if possible; avoid attempting to solder fine exposed contacts directly without proper skill and strain relief.
-- Keep bulky joints, heat shrink and connectors away from the actual seal. Check gasket compression with a paper strip at and around the crossing. Avoid hinge pinch points, sharp bends and places that will flex repeatedly. If the seal leaks, stop using the route.
+- Keep bulky joints, heat shrink and connectors away from the actual seal. Inspect fine-pitch solder joints before and after shrinking insulation: adjacent FFC conductors can be pushed together by heat shrink. With USB disconnected, check each conductor for continuity and for unintended shorts before reconnecting. Check gasket compression with a paper strip at and around the crossing. Avoid hinge pinch points, sharp bends and places that will flex repeatedly. If the seal leaks, stop using the route.
 - Protect splices from condensation using individually insulated conductors, adhesive-lined heat shrink, and suitable neutral-cure electronics-grade sealant where needed. Follow cure and temperature instructions; never seal over wet joints. Keep non-food-contact materials away from food. Avoid ordinary acid-cure silicone on electronics.
 - Locate each probe around mid-height, away from cooling plates, vents, direct contact with the liner or food and moving drawers. Door mounting is convenient but can read warmer during door openings. Secure a probe with low-temperature-rated removable clips; check against another thermometer.
 
@@ -95,7 +95,7 @@ Use the module's DI rather than DO pin. A 5 V LED may not reliably recognise a 3
 3. Connect the display; confirm left/right labels, update and fault indicators.
 4. Connect and identify the probes one at a time (see firmware guide).
 5. Connect the buffered LED; check its colours and pulse patterns.
-6. Compare both readings with a known thermometer and test temperature changes and disconnected probes.
+6. Compare both readings with a known thermometer, perform the [ice-water calibration](../esphome/README.md#probe-calibration) if needed, and test temperature changes and disconnected probes.
 7. Only after a successful bench test fit the enclosure and route cables.
 
 References: [ESPHome One Wire](https://esphome.io/components/one_wire/gpio/), [Dallas temperature](https://esphome.io/components/sensor/dallas_temp/), [SPI e-paper](https://esphome.io/components/display/epaper_spi/), [RMT LED strip](https://esphome.io/components/light/esp32_rmt_led_strip/).
