@@ -4,14 +4,17 @@ This is a project I created to monitor my garage Fridge and Freezer after having
 
 The monitor can be used anywhere a fridge or freezer needs monitoring. An ESP32-C3 reads two wired DS18B20 probes, updates a 2.13-inch monochrome e-paper display (freezer left by default, with a reversible layout), and drives a single addressable RGB status LED. Home Assistant can record temperature, warn about faults and monitor independently controlled appliance plugs.
 
-**Project status:** The ESP32-C3 firmware was validated, compiled and installed on the prototype using ESPHome 2026.12.3. Display redraw and both layout-switch positions were confirmed via device logs; temperature-triggered updates remain to be tested with real connected probes. Configure the real sensor ROM addresses for each build. The enclosure has been iterated using physical fit feedback. The four-magnet bracket and header-equipped back are printable designs, not load-rated or fully field-tested. The reusable Home Assistant blueprints are reference examples, not claimed to have been deployed or tested on a live appliance. Test every alarm and recovery path before relying on the system.
+**Project status (1 January 2027):** The ESP32-C3 firmware has been validated, compiled and installed on the prototype using ESPHome 2026.12.3. Both installed DS18B20 probes are reporting real fridge/freezer temperatures to Home Assistant and have been checked in an ice-water bath. The current firmware adds centred temperatures with trend arrows and a smooth RGB heartbeat. Display redraw and both layout-switch positions were previously confirmed via device logs; verify physical alignment, arrow behaviour and all refresh paths on your own build. Configure unique sensor ROM addresses and individual calibration offsets for each build. The enclosure has been iterated using physical fit feedback. The four-magnet bracket and header-equipped back are printable designs, not load-rated or fully field-tested. The reusable Home Assistant blueprints are reference examples, not claimed to have been deployed or tested on a live appliance. Test every alarm and recovery path before relying on the system.
 
 ## Display controls
 
 - **Swap Display Sides**: switch off (default) for freezer left, fridge right; on for fridge left, freezer right. The choice is stored on the ESP32 and restored after restart.
 - **Refresh Display**: press in Home Assistant to request a full redraw.
-- The display refreshes on a change of at least 0.5 °C from the last drawn reading (at least 60 seconds between temperature-driven redraws), or after 10 minutes without a redraw. Warnings, probe faults/recovery, API connectivity, clock validity and layout changes bypass the temperature cooldown when the screen is idle.
+- Temperatures stay centred in each half, with an up arrow for warming or a down arrow for cooling at the outer edge. No arrow is shown for a stable, invalid or not-yet-initialised trend. The trend compares readings five minutes apart, with a 0.3 °C threshold; arrows follow the probes when the layout is swapped.
+- The display refreshes on a change of at least 0.5 °C from the last drawn reading or a change in trend (at least 60 seconds between such redraws), or after 10 minutes without a redraw. Warnings, probe faults/recovery, API connectivity, clock validity and layout changes bypass the temperature cooldown when the screen is idle.
 - Both probes are still sampled every 10 seconds. LED and Home Assistant monitoring remain independent of the screen refresh schedule.
+- The RGB heartbeat smoothly fades from 0% to 30% and back over four seconds, pauses for one second, and repeats. Critical temperatures and probe faults flash red instead.
+- Independent calibration offsets are supported for both probes; see the [ice-water calibration guide](esphome/README.md#probe-calibration). The public defaults are zero, not the prototype's measured corrections.
 
 ## Contents
 
