@@ -55,6 +55,7 @@ sensor:
     resolution: 12
     update_interval: 10s
     filters:
+      - offset: 0.0  # Set your own ice-water calibration offset (°C)
       - timeout: 35s
 
   - platform: dallas_temp
@@ -66,6 +67,7 @@ sensor:
     resolution: 12
     update_interval: 10s
     filters:
+      - offset: 0.0  # Set your own ice-water calibration offset (°C)
       - timeout: 35s
 
   - platform: wifi_signal
@@ -106,7 +108,7 @@ spi:
 font:
   - file: "gfonts://Roboto@700"
     id: font_large
-    size: 28
+    size: 24
   - file: "gfonts://Roboto@700"
     id: font_label
     size: 14
@@ -116,6 +118,18 @@ font:
 
 # Display refresh tracking is RAM-only: no flash writes for each draw.
 globals:
+  - id: fridge_trend
+    type: int8_t
+    restore_value: false
+    initial_value: '0'
+  - id: freezer_trend
+    type: int8_t
+    restore_value: false
+    initial_value: '0'
+  - id: last_display_trends
+    type: uint8_t
+    restore_value: false
+    initial_value: '0'
   - id: last_display_ms
     type: uint32_t
     restore_value: false
@@ -213,6 +227,22 @@ display:
         it.print(freezer_x, 76, id(font_label), Color::BLACK, TextAlign::TOP_CENTER, "PROBE FAULT");
       }
 
+      // Keep both temperature values centred; arrows use the outside edges.
+      auto draw_trend = [&](int x, int8_t trend) {
+        if (trend == 0) return;
+        const int y = 53;
+        const int tip = y + (trend > 0 ? -8 : 8);
+        const int tail = y + (trend > 0 ? 8 : -8);
+        const int wing = tip + (trend > 0 ? 5 : -5);
+        it.line(x, tail, x, tip, Color::BLACK);
+        it.line(x - 1, tail, x - 1, tip, Color::BLACK);
+        it.line(x, tip, x - 5, wing, Color::BLACK);
+        it.line(x, tip, x + 5, wing, Color::BLACK);
+      };
+      if (f_ok) draw_trend(fridge_x == left ? 10 : w - 11, id(fridge_trend));
+      if (z_ok) draw_trend(freezer_x == left ? 10 : w - 11, id(freezer_trend));
+      id(last_display_trends) = (id(fridge_trend) + 1) | ((id(freezer_trend) + 1) << 2);
+
       it.line(0, 94, w - 1, 94, Color::BLACK);
       it.print(3, h - 4, id(font_small), Color::BLACK, TextAlign::BOTTOM_LEFT,
                id(ha_api).is_connected() ? "API: connected" : "API: offline");
@@ -279,6 +309,33 @@ light:
 # Local heartbeat, independent of Home Assistant.
 # Critical temperatures and probe failures override API disconnection.
 interval:
+  # Compare each 10-second sample with the sample 5 minutes earlier.
+  - interval: 10s
+    then:
+      - lambda: |-
+          static float history[2][30] = {};
+          static uint8_t count[2] = {};
+          static uint8_t cursor[2] = {};
+          const float values[2] = {id(fridge_temp).state, id(freezer_temp).state};
+          const bool valid[2] = {id(fridge_temp).has_state(), id(freezer_temp).has_state()};
+          int8_t trend[2] = {};
+          for (int i = 0; i < 2; i++) {
+            if (!valid[i] || !std::isfinite(values[i])) {
+              count[i] = 0;
+              cursor[i] = 0;
+              continue;
+            }
+            if (count[i] == 30) {
+              float delta = values[i] - history[i][cursor[i]];
+              trend[i] = delta >= 0.3f ? 1 : delta <= -0.3f ? -1 : 0;
+            } else {
+              count[i]++;
+            }
+            history[i][cursor[i]] = values[i];
+            cursor[i] = (cursor[i] + 1) % 30;
+          }
+          id(fridge_trend) = trend[0];
+          id(freezer_trend) = trend[1];
   # Evaluate locally every second, drawing only when needed. Never wait for HA.
   - interval: 1s
     then:
@@ -306,11 +363,14 @@ interval:
                       (z_ok && std::isfinite(id(last_display_freezer)) &&
                        std::abs(z - id(last_display_freezer)) >= 0.5f);
                   const bool state_changed = flags != id(last_display_flags);
+                  const uint8_t trends = (id(fridge_trend) + 1) | ((id(freezer_trend) + 1) << 2);
+                  const bool trend_changed = trends != id(last_display_trends);
                   if (state_changed || elapsed >= 600000 ||
-                      (elapsed >= 60000 && temp_changed)) {
+                      (elapsed >= 60000 && (temp_changed || trend_changed))) {
                     ESP_LOGD("display_refresh", "Refresh: %s",
                              state_changed ? "status/layout changed" :
                              elapsed >= 600000 ? "10-minute scheduled redraw" :
+                             trend_changed ? "temperature trend changed" :
                              "temperature changed by 0.5C");
                     return true;
                   }
@@ -318,7 +378,7 @@ interval:
           then:
             - epaper_spi.full_update_next: cold_storage_display
             - component.update: cold_storage_display
-  - interval: 125ms
+  - interval: 50ms
     then:
       - lambda: |-
           const uint32_t ms = millis();
@@ -330,23 +390,27 @@ interval:
           static bool startup_complete = false;
           if (valid || ms >= 45000) startup_complete = true;
           float red = 0, green = 0, blue = 0, brightness = 0;
-          const float phase = (ms % 4000) / 4000.0f;
-          const float pulse = 1.0f - std::abs(2.0f * phase - 1.0f);
+          // Fade from off to 30% and back over 4 seconds, then pause off for 1 second.
+          const uint32_t cycle_ms = ms % 5000;
+          const float phase = cycle_ms / 4000.0f;
+          const float breathing = cycle_ms < 4000
+              ? 0.30f * (0.5f - 0.5f * std::cos(6.2831853f * phase))
+              : 0.0f;
           if (!startup_complete) {
             red = 1; blue = 1;
-            brightness = (ms % 2000 < 1000) ? 0.20f : 0.0f;
+            brightness = breathing;
           } else if (!valid || f > 8.0f || z > -10.0f) {
             red = 1;
             brightness = (ms % 500 < 250) ? 0.50f : 0.0f;
           } else if (f > 5.0f || f < 0.0f || z > -15.0f) {
             red = 1; green = 0.4f;
-            brightness = (ms % 2000 < 1000) ? 0.25f : 0.0f;
+            brightness = breathing;
           } else if (!id(ha_api).is_connected()) {
             blue = 1;
-            brightness = 0.02f + 0.18f * pulse;
+            brightness = breathing;
           } else {
             green = 1;
-            brightness = 0.02f + 0.08f * pulse;
+            brightness = breathing;
           }
           if (brightness > 0.0f) {
             auto call = id(status_rgb).turn_on();
